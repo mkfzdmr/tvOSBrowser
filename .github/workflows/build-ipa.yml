@@ -1,0 +1,73 @@
+# tvOSBrowser için imzasız IPA üretir ve GitHub Release olarak yayınlar.
+# Bu dosya fork'ta şu yola konmalı:  .github/workflows/build-ipa.yml
+# atvloadly bu Release'leri takip edip Apple TV'ye kurar ve imzayı yeniler.
+
+name: IPA olustur
+
+on:
+  workflow_dispatch:          # Actions sekmesinden "Run workflow" ile elle çalıştırma
+  push:
+    branches: [master]        # "Sync fork" sonrası yeni kod gelince otomatik derleme
+    paths-ignore:
+      - '**.md'
+      - '**.mdown'
+      - '**.png'
+
+permissions:
+  contents: write             # Release oluşturmak için
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Kodu al
+        uses: actions/checkout@v4
+
+      - name: En yeni kararlı Xcode'u seç
+        uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: tvOS SDK kontrolü
+        run: |
+          xcodebuild -version
+          xcodebuild -showsdks | grep -q appletvos || xcodebuild -downloadPlatform tvOS
+
+      - name: Derle (imzasız)
+        run: |
+          xcodebuild \
+            -project _Project/Browser.xcodeproj \
+            -target Browser \
+            -configuration Release \
+            -sdk appletvos \
+            SYMROOT="$PWD/build" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: IPA paketle
+        run: |
+          APP="build/Release-appletvos/Browser.app"
+          test -d "$APP"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          (cd out && zip -qry ../tvOSBrowser.ipa Payload)
+          ls -lh tvOSBrowser.ipa
+
+      - name: Dosyayı sakla
+        uses: actions/upload-artifact@v4
+        with:
+          name: tvOSBrowser-ipa
+          path: tvOSBrowser.ipa
+
+      - name: Release yayınla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VER=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/Release-appletvos/Browser.app/Info.plist)
+          TAG="v${VER}-b${{ github.run_number }}"
+          gh release create "$TAG" tvOSBrowser.ipa \
+            --title "tvOSBrowser ${VER} (derleme ${{ github.run_number }})" \
+            --notes "İmzasız IPA. atvloadly ile Apple TV'ye kurun; imzalama kurulum sırasında yapılır."
